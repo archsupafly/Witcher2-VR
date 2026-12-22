@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <atomic>
 #include "log.h"
 #include "config.h"
 #include "w2vr.h"
@@ -28,6 +29,7 @@
 #include "w2latch.h"
 #include "w2padmap.h"
 #include "MinHook.h"
+#include "xrbridge/client.h"
 
 HWND W2GameWindow();
 uint32_t W2HotkeysPadHide(uint32_t buttons);   // w2hotkeys.cpp
@@ -281,15 +283,24 @@ void StartDI() {
 // ---------------------------------------------------------------- what the game sees
 w2latch::PadLatch g_latch;
 volatile LONG g_diReads = 0;
-DWORD g_lastSrc = 0;   // 0 none, 1 XInput, 2 DirectInput
-
+constexpr DWORD kTouchSource = 3;
+std::atomic<DWORD> g_lastSrc{0};   // 0 none, 1 XInput, 2 DirectInput, 3 OpenXR
 DWORD ReadAny(XINPUT_STATE* st, DWORD* src) {
     ZeroMemory(st, sizeof *st);
+    xrb::IpcGamepad touch;
+    if (xrb::ClientReadGamepad(touch)) {
+        static_assert(sizeof(touch) == sizeof(st->Gamepad), "XInput layout");
+        memcpy(&st->Gamepad, &touch, sizeof(touch));
+        *src = kTouchSource;
+        return ERROR_SUCCESS;
+    }
     if (ReadXI(st)) { *src = 1; return ERROR_SUCCESS; }
     if (ReadDI(st)) { *src = 2; return ERROR_SUCCESS; }
     *src = 0; return ERROR_DEVICE_NOT_CONNECTED;
 }
 } // namespace
+
+
 
 // 1.0.9 diagnostics: which buttons the game got pressed (per 10 s report)
 static const char* const kBtnName[16] = { "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "Start", "Back", "LS", "RS",
@@ -311,6 +322,7 @@ extern "C" DWORD WINAPI W2PadGetState(DWORD user, XINPUT_STATE* st) {
     DWORD r = ReadAny(&f, &src);
     if (src == 2) InterlockedIncrement(&g_diReads);
     g_lastSrc = src;
+    const bool frozen = g_latchOn && SameTickHeld();
     if (r == ERROR_SUCCESS) {   // 1.1.4: buttons bound to mod hotkeys are the mod's (from the press that completes them until released)
         uint32_t bits = f.Gamepad.wButtons | (f.Gamepad.bLeftTrigger > 128 ? 0x10000u : 0) | (f.Gamepad.bRightTrigger > 128 ? 0x20000u : 0);
         uint32_t hide = W2HotkeysPadHide(bits);
@@ -323,7 +335,7 @@ extern "C" DWORD WINAPI W2PadGetState(DWORD user, XINPUT_STATE* st) {
     r = vrkit::input::GameFilter(r, 0, &f);   // VR panel open / panel chord: a neutral pad
     w2latch::Pad in, out; memcpy(&in, &f.Gamepad, sizeof in);
     uint32_t pkt;
-    bool ok = g_latch.Step(g_latchOn && SameTickHeld(), r == ERROR_SUCCESS, in, out, pkt);
+    bool ok = g_latch.Step(frozen, r == ERROR_SUCCESS, in, out, pkt);
     ZeroMemory(st, sizeof *st);
     memcpy(&st->Gamepad, &out, sizeof out); st->dwPacketNumber = pkt;
     r = ok ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
@@ -336,7 +348,7 @@ extern "C" DWORD WINAPI W2PadGetState(DWORD user, XINPUT_STATE* st) {
 extern "C" DWORD WINAPI W2PadSetState(DWORD user, XINPUT_VIBRATION* v) {
     if (!g_set) return ERROR_DEVICE_NOT_CONNECTED;
     if (user != 0) return g_set(user, v);
-    if (g_lastSrc == 2) return ERROR_SUCCESS;      // DirectInput controller: no rumble
+    if (g_lastSrc >= 2) return ERROR_SUCCESS;      // DirectInput and Touch currently have no rumble
     return g_set((DWORD)g_slot, v);
 }
 // the VR panel's own read: the same pad, unfiltered and never held
@@ -439,6 +451,8 @@ void W2PadsReport() {
     LONG gr = InterlockedExchange(&g_gameReads, 0);
     char eb[256]; int n = 0; eb[0] = 0;
     for (int i = 0; i < 16; i++) { LONG c = InterlockedExchange(&g_edge[i], 0); if (c && n < 230) n += _snprintf(eb + n, sizeof eb - n, "%s%s x%ld", n ? ", " : "", kBtnName[i], c); }
-    LOGI("pad: the game read the pad %ld times (slot %d%s)%s%s", gr, g_slot + 1, g_lastSrc == 2 ? ", DirectInput controller" : "", n ? "; buttons pressed: " : "", eb);
+    const DWORD src = g_lastSrc.load();
+    const char* input = src == kTouchSource ? ", OpenXR Touch" : src == 2 ? ", DirectInput controller" : "";
+    LOGI("pad: the game read the pad %ld times (slot %d%s)%s%s", gr, g_slot + 1, input, n ? "; buttons pressed: " : "", eb);
     if (h || l || d) LOGI("pad: %ld reads held on frozen ticks, %ld short taps delivered late instead of lost, %ld reads from the DirectInput controller", h, l, d);
 }

@@ -82,6 +82,8 @@ extern "C" void __cdecl w2vr_LoopHook(uint8_t* frame) {
     InterlockedIncrement(&g_frames);
     g_loopCount++;
     g_eye ^= 1;
+    W2UpdateFirstPersonBodyVisibility();
+    W2UpdateTrackedSword();
     if (!Active()) {
         g_stHold = 0; g_heldFrame = false;
         if (g_bank > 0) { float d = *dt + g_bank; *dt = d > 0.15f ? 0.15f : d; g_bank = 0; }

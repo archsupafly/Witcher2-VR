@@ -4,8 +4,8 @@
 #include <cmath>
 static int fails = 0, n = 0;
 #define CHECK(c, m) do { n++; if (!(c)) { fails++; printf("FAIL: %s\n", m); } } while (0)
-static void Run(w2fp::State& s, float fov, float secs, bool menu = false, bool want = true, bool cut = true, float blend = 0.35f) {
-    for (float t = 0; t < secs; t += 1.f / 60) s.Update(fov, menu, want, cut, blend, 1.f / 60);
+static void Run(w2fp::State& s, float fov, float secs, bool menu = false, bool want = true, bool cut = true, float blend = 0.35f, bool combat = false) {
+    for (float t = 0; t < secs; t += 1.f / 60) s.Update(fov, menu, want, cut, blend, 1.f / 60, combat);
 }
 int main() {
     { w2fp::State s; Run(s, 60, 1); CHECK(fabsf(s.gameplayFov - 60) < 0.01f, "learns gameplay FOV"); CHECK(s.Weight() > 0.999f, "full weight in gameplay");
@@ -26,6 +26,21 @@ int main() {
       w2fp::State z; z.Update(60, false, true, true, 0, 0.016f); CHECK(z.Weight() == 1, "blend 0 = instant"); }
     { w2fp::State s; Run(s, 60, 1); s.Update(60, false, true, true, 0.35f, 5.f); CHECK(s.Weight() > 0.999f, "huge dt clamped, no NaN");
       s.Update(0, false, true, true, 0.35f, 0.016f); CHECK(fabsf(s.gameplayFov - 60) < 0.5f, "invalid FOV ignored"); }
+    {
+        w2fp::State s;
+        Run(s, 60, 1);
+        Run(s, 45, 2, false, true, true, 0.35f, true);
+        CHECK(!s.cinematic && s.Weight() > 0.999f, "combat FOV keeps first person");
+        CHECK(fabsf(s.gameplayFov - 60.f) < 0.01f, "combat FOV does not retrain gameplay FOV");
+        Run(s, 45, 0.15f);
+        CHECK(!s.cinematic, "combat time does not count toward cinematic delay");
+        Run(s, 45, 1.1f);
+        CHECK(!s.cinematic && s.Weight() > 0.999f, "combat recovery keeps first person through flag gaps");
+        Run(s, 45, 1.5f);
+        CHECK(s.cinematic && s.Weight() < 0.001f, "cinematic handling resumes after combat");
+        Run(s, 45, 1, false, false, true, 0.35f, true);
+        CHECK(s.Weight() == 0, "combat respects the first-person toggle");
+    }
     printf("check_fp: %d/%d passed\n", n - fails, n);
     return fails ? 1 : 0;
 }

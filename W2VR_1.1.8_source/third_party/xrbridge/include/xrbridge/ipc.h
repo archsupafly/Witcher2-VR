@@ -4,9 +4,9 @@
 //
 // Every field is fixed-size and naturally aligned so 32-bit and 64-bit builds agree on the layout.
 // Each mod uses its own instance name, so several mods (or games) never share a mapping:
-//     Local\XrBridge_<name>_v6          shared memory (IpcShared)
-//     Local\XrBridge_<name>_v6_frame    auto-reset event, game -> host: a slot was submitted
-//     Local\XrBridge_<name>_v6_host     auto-reset event, host -> game: new poses for a new display frame
+//     Local\XrBridge_<name>_v7          shared memory (IpcShared)
+//     Local\XrBridge_<name>_v7_frame    auto-reset event, game -> host: a slot was submitted
+//     Local\XrBridge_<name>_v7_host     auto-reset event, host -> game: new poses for a new display frame
 //
 // Texture layout: each slot is ONE shared 2D texture (an "atlas") holding the left eye, the right eye and
 // the HUD in the rectangles eyeRect[0], eyeRect[1] and hudRect.
@@ -26,13 +26,25 @@
 namespace xrb {
 
 constexpr uint32_t kIpcMagic = 0x52425258;    // 'XRBR'
-constexpr uint32_t kIpcVersion = 6;
+constexpr uint32_t kIpcVersion = 7;
 constexpr int kSlots = 4;                      // texture ring size
+constexpr float kTrackedSwordHiltOffset = 0.14f;
 constexpr int kMaxNameLen = 31;                // instance name: letters, digits, '_' and '-'
 
 struct IpcPose { float px, py, pz; float qx, qy, qz, qw; };   // OpenXR convention (RH, +Y up, -Z forward, meters)
 struct IpcFov { float left, right, up, down; };               // radians (left/down negative)
 struct IpcRect { int32_t x, y, w, h; };
+struct IpcGamepad {
+    uint16_t buttons;
+    uint8_t leftTrigger, rightTrigger;
+    int16_t leftX, leftY, rightX, rightY;
+};
+struct IpcSwing { uint32_t serial, tick; };
+struct IpcGripPose {
+    IpcPose pose;
+    uint32_t tracked;
+    int64_t time;
+};
 // Motion of the game camera, for camera-aware reprojection. Between game frames the host shows each eye image rotated
 // by exp(angVel * dt), dt = how far the headset frame's display time is past the eye's contentTime (the host learns
 // the constant offset between the game's clock and XrTime itself, so contentTime can be any steady ns clock).
@@ -107,7 +119,24 @@ struct alignas(8) IpcShared {
     volatile uint32_t dumpRequest;              // debug: game increments; host saves the next frame's swapchain images
     uint32_t pad4;
     IpcMotion slotMotion[kSlots];               // SLOT_REPROJECT
-    uint32_t reserved[30];
+    // Uses the previously zeroed v6 reserve. An original host never sets padActive.
+    volatile uint32_t padSeq;
+    uint32_t padActive;
+    uint32_t padTick;
+    IpcGamepad pad;
+    IpcSwing swing;
+    volatile uint32_t swingEnabled;
+    uint32_t pad5;
+    IpcGripPose rightGrip;
+    volatile uint32_t swordDrawn;
+    volatile uint32_t swordRenderTick;
+    uint32_t gripArmed;                        // written inside padSeq
+    uint32_t handModel;                        // 0 hides the hands, 1 selects Geralt's bare hands
+    IpcGripPose leftGrip;
+    volatile uint32_t swordRenderSeq;
+    uint32_t renderedSword;
+    float cuttingStart, cuttingEnd;
+    uint32_t reserved[3];
 };
 
 static_assert(sizeof(IpcPose) == 28, "layout");
@@ -116,7 +145,9 @@ static_assert(sizeof(IpcPose) == 28, "layout");
 // its time and one being rendered while the host still holds one, so 3 starved it.
 static_assert(kSlots == 4, "the padding-free layout below assumes 4 slots");
 static_assert(sizeof(IpcMotion) == 32, "layout");
-static_assert(sizeof(IpcShared) == 1304, "layout");
+static_assert(sizeof(IpcShared) == 1352, "layout");
+static_assert(sizeof(IpcGamepad) == 12 && offsetof(IpcShared, padSeq) == 1184, "gamepad layout");
+static_assert(sizeof(IpcGripPose) == 40 && offsetof(IpcShared, rightGrip) == 1224, "grip pose layout");
 static_assert(offsetof(IpcShared, predictedTime) == 200, "layout");
 static_assert(offsetof(IpcShared, sharedHandle) == 552, "layout");
 static_assert(offsetof(IpcShared, submitSeq) == 584, "layout");
@@ -125,6 +156,6 @@ static_assert(offsetof(IpcShared, slotPose) == 608, "layout");
 static_assert(offsetof(IpcShared, slotTime) == 960, "layout");
 static_assert(offsetof(IpcShared, recenterRequest) == 1008, "layout");
 static_assert(offsetof(IpcShared, slotMotion) == 1056, "layout");
-// v6: slotMotion (camera-aware reprojection).
+// v6: slotMotion (camera-aware reprojection). v7: tracked left hand and equipped models.
 
 } // namespace xrb

@@ -33,7 +33,9 @@ struct VrSettings {
     float worldScale = 1.f, fovMargin = 1.f;
     bool edgeFill = true, edgeSoft = true; float edgeMargin = 4.f; std::string cameraMode = "engine", frameLimit = "headset", smoothing = "always", tstView = "normal", stereoMethod = "aer", renderResolution = "headset", renderAspect = "headset";
     bool positional = true, decoupledPitch = true, keepLod = true;
+    bool swingTest = false;
     bool firstPerson = false; float fpDist = 3.f, fpRight = -0.1f, fpUp = 0.1f, fpNear = 0.18f;
+    bool fpHeadAnchor = false, fpHideBody = false;
     bool fpCutscenes = true; float fpBlend = 0.35f;
     std::string fovMode = "off"; float fovInner = 0.55f, fovOuter = 0.90f; bool fovDebug = false;
     float camX = 0, camY = 0, camZ = 0;
@@ -60,6 +62,8 @@ static float g_fps = 0;
 static int ModeFromString(const std::string& m) { return m == "head" ? VRMODE_HEAD : m == "screen" ? VRMODE_SCREEN : VRMODE_STEREO; }
 
 void SettingsLoad() {
+    g_set.swingTest = ConfigBool("test_touch_swing", false);
+    W2SetSwingTest(g_set.swingTest);
     g_set.vrMode = ConfigStr("vr_mode", "stereo");
     g_set.worldScale = ConfigFloat("world_scale", 1.0f);
     g_set.fovMargin = ConfigFloat("fov_margin", 1.0f);
@@ -79,6 +83,8 @@ void SettingsLoad() {
     g_set.decoupledPitch = ConfigBool("decoupled_pitch", true);
     g_set.keepLod = ConfigBool("engine_keep_lod", true);
     g_set.firstPerson = ConfigBool("first_person", false);
+    g_set.fpHeadAnchor = ConfigBool("first_person_head_anchor", false);
+    g_set.fpHideBody = ConfigBool("first_person_hide_body", false);
     g_set.fpDist = ConfigFloat("first_person_distance", 3.0f);
     g_set.fpRight = ConfigFloat("first_person_right", -0.10f);
     g_set.fpUp = ConfigFloat("first_person_up", 0.10f);
@@ -138,6 +144,8 @@ void SettingsApply() {
     g_vr.engineCam = g_set.cameraMode != "shader";
     W2CamSetFovMargin(g_set.fovMargin);
     W2CamSetFirstPerson(g_set.firstPerson, g_set.fpDist, g_set.fpRight, g_set.fpUp, g_set.fpNear);
+    W2CamSetHeadAnchor(g_set.fpHeadAnchor);
+    W2SetFirstPersonBodyHidden(g_set.fpHideBody);
     { extern void W2CamSetFirstPersonExtra(bool cutsceneOff, float blend); W2CamSetFirstPersonExtra(g_set.fpCutscenes, g_set.fpBlend); }
     {   // foveated rendering presets (inner / outer ring radius, 1 = the picture's half height from the lens centre)
         float in = g_set.fovInner, out = g_set.fovOuter;
@@ -230,6 +238,10 @@ static void MenuInit(IDirect3DDevice9* dev) {
     // Camera
     o.AddBool("Camera", "first_person", "First person", &g_set.firstPerson,
               "Moves the view to Geralt's head: the pivot of the game's orbit camera (as Enhanced Camera's first-person template). Hotkey: End by default (Hotkeys page).", apply);
+    o.AddBool("Camera", "first_person_head_anchor", "Geralt head anchor (GOG test)", &g_set.fpHeadAnchor,
+              "Tracks Geralt at eye height and keeps first person during combat. If the head pose is unavailable, uses Geralt's body position.", apply);
+    o.AddBool("Camera", "first_person_hide_body", "Hide Geralt in first person (GOG test)", &g_set.fpHideBody,
+              "Hides Geralt's head and body in first-person VR gameplay.", apply);
     o.AddFloat("Camera", "first_person_distance", "First person: distance", &g_set.fpDist, 0.f, 6.f, 0.05f, 2,
                "Metres from the game camera to Geralt's head along its view (3.0 for the standard exploration camera; less if you zoomed it in).", apply);
     o.AddFloat("Camera", "first_person_right", "First person: right", &g_set.fpRight, -1.f, 1.f, 0.01f, 2, "Metres. The game camera sits over Geralt's shoulder.", apply);
@@ -312,6 +324,9 @@ static void MenuInit(IDirect3DDevice9* dev) {
               "Diagnostic, not saved as a setting you want: the shadow maps are not drawn (no shadows). If the grain disappears, it is shadow acne - tune the two values above. Live.", apply);
     o.AddBool("Engine", "disable_blur", "Remove fullscreen blur", &g_set.noBlur, "The blur behind menus and some effects. Live (renderer patch).", apply);
     // ---- Tests (live; not kept between starts): find which layer / feature a wrong texture colour comes from
+    o.AddBool("Tests", "test_touch_swing", "Touch swing attack", &g_set.swingTest,
+              "Shows both tracked hands and the drawn melee weapon. Hold right grip and swing to hit enemies in the campaign or Arena.",
+              [] { W2SetSwingTest(g_set.swingTest); });
     auto& tv = o.AddChoice("Tests", "test_view", "Show layer", &g_set.tstView, { "normal", "colour", "specular", "normals" },
                            "Shows one layer of the game's G-buffer in place of the picture: Colour = the textures' colours before lighting, Specular, Normals = surface directions (normal / height maps). If green / blue patches are already in Colour, they come from the textures or decals; if Colour is right, they come from lighting.", apply);
     tv.choiceLabels = { "Normal picture", "G-buffer: colour", "G-buffer: specular", "G-buffer: normals" };
@@ -374,7 +389,9 @@ static void MenuInit(IDirect3DDevice9* dev) {
         { "edge_fill", "View", "Edge of the view" }, { "edge_fill_soft", "View", "Edge of the view" },
         { "frame_limit", "View", "Performance" }, { "headset_smoothing", "View", "Performance" }, { "vr_texture_budget", "View", "Performance" },
         // CAMERA
-        { "first_person", "Camera", "First person" }, { "first_person_cutscene_off", "Camera", "First person" }, { "first_person_blend", "Camera", "First person" },
+        { "first_person", "Camera", "First person" }, { "first_person_head_anchor", "Camera", "First person" },
+        { "first_person_hide_body", "Camera", "First person" },
+        { "first_person_cutscene_off", "Camera", "First person" }, { "first_person_blend", "Camera", "First person" },
         { "first_person_distance", "Camera", "First person" }, { "first_person_right", "Camera", "First person" }, { "first_person_up", "Camera", "First person" },
         { "first_person_near", "Camera", "First person" },
         { "camera_offset_x", "Camera", "Third-person camera" }, { "camera_offset_y", "Camera", "Third-person camera" }, { "camera_offset_z", "Camera", "Third-person camera" },
@@ -404,6 +421,7 @@ static void MenuInit(IDirect3DDevice9* dev) {
         { "hud_aspect_fix", "Advanced", "HUD" },
         { "user_ini_tweaks", "Advanced", "Game settings" }, { "texture_lod_bias_min", "Advanced", "Game settings" }, { "dedither_range", "Advanced", "Game settings" },
         { "shadow_slope_bias", "Advanced", "Game settings" }, { "shadow_depth_bias", "Advanced", "Game settings" },
+        { "test_touch_swing", "Advanced", "Diagnostics" },
         { "test_view", "Advanced", "Diagnostics" }, { "test_decals_off", "Advanced", "Diagnostics" }, { "test_normal_repair", "Advanced", "Diagnostics" },
         { "shadow_maps_off_test", "Advanced", "Diagnostics" }, { "test_reupload", "Advanced", "Diagnostics" }, { "test_buffers_direct", "Advanced", "Diagnostics" },
         { "test_budget", "Advanced", "Diagnostics" },

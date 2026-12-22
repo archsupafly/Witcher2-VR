@@ -60,6 +60,7 @@ void SetToggle(int vk, unsigned short buttons, int triggerMask) {
 }
 void SetPadReader(PadReader r) { g_host = r; }
 unsigned long GameFilter(unsigned long r, unsigned long user, void* st) { return Filter((DWORD)r, (DWORD)user, (XINPUT_STATE*)st); }
+bool IsBlockingGame() { return g_block || g_chordHeld || g_untilRelease; }
 
 bool InstallHooks() {
     if (g_host) return true;   // the host filters the game's reads itself

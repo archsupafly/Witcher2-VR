@@ -44,6 +44,11 @@ const char* ClientRuntimeName();                          // the OpenXR runtime 
 bool ClientWaitRecommendedSize(unsigned* w, unsigned* h, unsigned timeoutMs);
 uint64_t ClientAdapterLuid();                             // GPU the headset runtime uses (0 = unknown)
 bool ClientGetLatestPoses(IpcPose pose[2], IpcFov fov[2], int64_t* time);
+// May be called from the input thread. Returns false for inactive or stale input.
+bool ClientReadGamepad(IpcGamepad& pad, IpcSwing* swing = nullptr, IpcGripPose* grip = nullptr, bool* armed = nullptr);
+void ClientShowEquipment(uint32_t hands, uint32_t sword);
+bool ClientSwordRendered(uint32_t sword, float* start = nullptr, float* end = nullptr);
+void ClientAllowSwing(bool enabled);                       // input thread
 
 void ClientPublishTextures(const TextureSet& t);          // (re)announce the texture ring; resets all slot states
 int  ClientAcquireSlot();                                 // SYNC_SLOT_STATE: reserve a slot for rendering, -1 if none

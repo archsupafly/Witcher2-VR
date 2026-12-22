@@ -21,14 +21,22 @@ struct State {
     bool cinematic = false;
     float w = 0;                 // 0 = game camera, 1 = first person (linear; Weight() eases it)
     bool lastMenu = false;
+    float combatHold = 0;
     float tolerance = 2.5f;      // degrees
     float steadyFov = 0, steadyFor = 0;   // an off-value FOV held unchanged: 15 s of it = learned wrong (loaded into a cutscene)
     // fov = the game camera's field of view this tick; menu = the game's own menu open; dt = seconds since last tick
-    void Update(float fov, bool menu, bool want, bool cutsceneOff, float blend, float dt) {
+    void Update(float fov, bool menu, bool want, bool cutsceneOff, float blend, float dt, bool combat = false) {
         if (dt < 0) dt = 0; if (dt > 0.25f) dt = 0.25f;
         if (lastMenu && !menu) { gameplayFov = 0; cinematic = false; offFor = onFor = 0; }   // the FOV option may have changed
         lastMenu = menu;
-        if (fov > 1.f && fov < 170.f && !menu) {
+        // IsInCombat can clear briefly during recovery while the gameplay camera is still moving.
+        if (!want || menu) combatHold = 0;
+        else if (combat) combatHold = 2.f;
+        else combatHold = fmaxf(0.f, combatHold - dt);
+        if (combatHold > 0.f) {
+            cinematic = false;
+            offFor = onFor = steadyFor = 0;
+        } else if (fov > 1.f && fov < 170.f && !menu) {
             if (gameplayFov <= 0) gameplayFov = fov;
             bool near_ = fabsf(fov - gameplayFov) <= tolerance;
             if (near_) { onFor += dt; offFor = 0; if (!cinematic) gameplayFov += (fov - gameplayFov) * 0.05f; }

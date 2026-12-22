@@ -4,6 +4,8 @@
 
 **VR for The Witcher 2: Assassins of Kings – Enhanced Edition on PC**
 
+[GOG motion-controls build and setup](docs/native-sword-integration.md)
+
 Stereo 3D · head and position tracking · first person · in-headset settings panel · any OpenXR headset
 
 Works with the **Steam, GOG and retail** versions of the game.
@@ -130,6 +132,42 @@ Settings are saved in `w2vr_config.txt` next to the game exe. Delete that file t
 ## 🏗️ Building
 
 The full source is in the separate **W2VR_source** download. Build with MinGW-w64: `scripts/build.sh`. Technical details and the full history are in `NOTES.md`.
+
+On Windows, run `./scripts/build.ps1` from this directory. The script uses the portable i686 MinGW-w64 toolchain in `../../Witcher2-VR-toolchain/mingw32/bin` by default. Pass `-ToolchainBin` to use another i686 MinGW-w64 installation. It writes `build/xinput1_3.dll` and `build/xinput1_3_stripped.dll`.
+
+### Quest Touch input over VDXR
+
+Use the matching `build/XrBridgeHost.exe` and `build/xinput1_3.dll` with the rest of the 1.1.8 release in the game's `bin` directory. Select VDXR in Virtual Desktop Streamer and turn off Virtual Desktop's Touch-as-gamepad emulation when testing native input. The host log reports the OpenXR runtime and prints `Touch input: active` when it sees bound Touch actions.
+
+| Touch input | Gamepad input |
+| --- | --- |
+| Left / right stick and clicks | Left / right stick and clicks |
+| A / B / X / Y | Corresponding Xbox buttons |
+| Both triggers | Xbox triggers |
+| Left Menu | Start / pause menu |
+| Right grip | Arms the swing test during gameplay, otherwise RB |
+| Hold left grip and tilt left stick | D-pad |
+| Hold left grip and press X / Y | LB / RB |
+| Hold left grip and press A / B | Start / Back |
+
+For the motion test, open the VR panel and enable **Touch swing attack** under **Advanced → Diagnostics**. Close the panel, draw a sword in gameplay, hold right grip with the right controller briefly still, then sweep the right hand. Let it slow down before the next swing. The gesture sends the same Xbox X input as the Touch X button. The host logs `Touch swing: detected` and the game mod logs `Touch swing: attack (Xbox X)`. If the runtime takes over the left Menu button, hold left grip and press A to pause.
+
+With the swing test enabled during gameplay, `w2vr.log` also records the right controller's position and rotation. These diagnostics measure tracking independently of Geralt's sword animation.
+
+For the visible sword preview, place `W2VR_ArenaSword.mesh` beside the preview host executable. **Touch swing attack** enables the preview in gameplay and is saved across restarts. The preview uses the Arena Steel Sword geometry and diffuse texture in the two existing game eye images. Geralt's equipped weapon and combat still use the game animation. Start in first person to check position and rotation at the hilt.
+
+For the GOG camera test, enable **Camera → First person → Geralt head anchor (GOG test)** while first person is on. The mod reads the live `head` bone position and adds a small eye offset. Head rotation still comes from the headset. Switch the option off to compare against the original orbit-pivot camera. The log reports whether the anchor is active or why it fell back. The existing near clip plane still handles head clipping.
+
+**Hide Geralt in first person (GOG test)** in the same section hides the full avatar during first-person VR gameplay. Turn it on with the head anchor to check framing without Geralt's head clipping into view. Turn off first person or the visibility toggle to restore him.
+
+Build the 64-bit host with `scripts/build_host.cmd`. The host source comes from mark-mon's SWTOR VR XrBridge, commit `f8467587cef3e2593d9e3d95101a54e35db9e1f7`. Build the Khronos OpenXR SDK loader with Visual Studio 2022 before building the host. With CMake on PATH and OpenXR-SDK `release-1.1.54` checked out in `../../Witcher2-OpenXR-SDK`, run from this directory:
+
+```powershell
+cmake -S ../../Witcher2-OpenXR-SDK -B build/openxr-build -G "Visual Studio 17 2022" -A x64 -DDYNAMIC_LOADER=OFF -DBUILD_TESTS=OFF -DBUILD_API_LAYERS=OFF
+cmake --build build/openxr-build --config Release
+cmake --install build/openxr-build --config Release --prefix build/openxr-sdk
+.\scripts\build_host.cmd
+```
 
 ---
 

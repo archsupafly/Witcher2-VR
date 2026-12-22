@@ -121,6 +121,11 @@ void D3D9RequestStageDump();
 IDirect3DSurface9* XrHudSurface(IDirect3DDevice9* d);
 void XrNoteHudDraw();
 bool W2CamFirstPerson();
+void W2CamSetHeadAnchor(bool enabled);
+bool W2ReadPlayerEyeAnchor(float position[3], bool& inCombat, const char*& status);
+void W2SetFirstPersonBodyHidden(bool hide);
+void W2UpdateFirstPersonBodyVisibility();
+void W2UpdateTrackedSword();
 // w2window.cpp
 HWND WindowGame();
 // w2ini.cpp: Documents\Witcher 2\Config\User.ini tweaks (before the game reads it)
@@ -128,6 +133,7 @@ enum { W2FX_DOF = 0, W2FX_MOTION_BLUR, W2FX_VIGNETTE, W2FX_BLUR, W2FX_SSAO, W2FX
 bool W2EngineSetEffectOff(int fx, bool off);   // post effect forced off in the renderer (code patch, live)
 bool W2EngineSetNoDof(bool on);
 bool W2GamePaused(bool* activePause);   // the game's pause count (menus, inventory, map ...)
+void W2SetSwingTest(bool enabled);
 bool W2GameMenuOpen();                  // paused by a menu and flat_when_paused: show the flat screen
 void W2SetFlatWhenPaused(bool on);   // depth of field off everywhere (code patch, live)
 bool W2EngineNoDof();

@@ -98,7 +98,8 @@ struct ComposeOpts { bool decoupledPitch, positional; float worldScale; float ca
                      // first person: the orbit camera's pivot is fpDist ahead along its (pitched) view axis, i.e. where
                      // Enhanced Camera's first-person template (cameraFurther = -3) puts it; fpRight / fpUp shift it (metres)
                      bool firstPerson; float fpDist, fpRight, fpUp, fpNear;
-                     float fpWeight = 1.f; };   // 1.1.3: 0..1 - glides first person in / out (w2fp.h)
+                     float fpWeight = 1.f;
+                     const float* headAnchor = nullptr; };   // optional world-space base for first person
 // base camera inputs + one eye (pose / fov in OpenXR convention; centre = the head centre for rotation-only tracking)
 inline bool ComposeEye(const Fields& base, const xrb::IpcPose& pose, const xrb::IpcFov& fov, const xrb::IpcFov* otherFov, int eye,
                        const float centre[3], const ComposeOpts& o, Fields& out) {
@@ -112,8 +113,12 @@ inline bool ComposeEye(const Fields& base, const xrb::IpcPose& pose, const xrb::
     float bpos[3] = { base.pos[0], base.pos[1], base.pos[2] };
     if (o.firstPerson && o.fpWeight > 0.f) {   // Rg rows: right, forward (pitched), up of the game camera
         const float k = o.fpWeight > 1.f ? 1.f : o.fpWeight;
-        for (int i = 0; i < 3; i++) bpos[i] += (Rg[1][i] * o.fpDist + Rb[0][i] * o.fpRight) * k;
-        bpos[2] += o.fpUp * k;
+        if (o.headAnchor) {
+            for (int i = 0; i < 3; i++) bpos[i] += (o.headAnchor[i] - bpos[i]) * k;
+        } else {
+            for (int i = 0; i < 3; i++) bpos[i] += (Rg[1][i] * o.fpDist + Rb[0][i] * o.fpRight) * k;
+            bpos[2] += o.fpUp * k;
+        }
         float nz = out.nearZ + (o.fpNear - out.nearZ) * k;
         if (out.nearZ < nz) out.nearZ = nz;   // clips the inside of Geralt's head (eased in with the move)
     }

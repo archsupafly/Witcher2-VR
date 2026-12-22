@@ -19,7 +19,7 @@ inline bool ValidInstanceName(const char* n) {
 inline std::wstring ObjName(const char* instance, const wchar_t* suffix) {
     std::wstring s = L"Local\\XrBridge_";
     for (const char* p = instance; *p; ++p) s += (wchar_t)*p;
-    s += L"_v6";
+    s += L"_v7";
     s += suffix;
     return s;
 }

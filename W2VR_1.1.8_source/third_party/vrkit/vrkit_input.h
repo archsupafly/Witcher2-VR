@@ -29,6 +29,7 @@ struct Settings {
 void Configure(const Settings& s);
 bool InstallHooks();            // hook the game's XInput (call once after the game loaded its xinput DLL; safe to repeat)
 void SetBlocking(bool block);
+bool IsBlockingGame();
 // the open / close binding, changeable at run time (keyboard key: 0 = none; pad chord buttons; triggers = LT + RT)
 void SetToggle(int vk, unsigned short buttons, int triggerMask);   // triggerMask: bit 0 LT, bit 1 RT
 void Report(char* out, int n);   // diagnostics: the game's XInput reads since the last call   // game sees a neutral pad while true (plus until the chord is released)

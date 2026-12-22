@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <atomic>
 #include "xrbridge/client.h"
 #include "xrbridge/names.h"
 #include "../common/log.h"
@@ -11,6 +12,7 @@ namespace xrb {
 
 static HANDLE g_map = nullptr, g_evtFrame = nullptr, g_evtHost = nullptr, g_hostProc = nullptr;
 static IpcShared* g_shm = nullptr;
+static std::atomic<IpcShared*> g_inputShm{nullptr};
 static uint32_t g_lastBeat = 0;
 static DWORD g_lastBeatTick = 0;
 static uint32_t g_sync = SYNC_SLOT_STATE;
@@ -51,6 +53,7 @@ bool ClientInit(const ClientSettings& s) {
     g_shm->lastSlot = -1;
     MemoryBarrier();
     g_shm->magic = kIpcMagic;
+    g_inputShm.store(g_shm, std::memory_order_release);
 
     if (s.hostExePath.empty()) { LOGW("xrbridge: no host exe configured - running without VR output"); return true; }
     if (GetFileAttributesW(s.hostExePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -74,7 +77,62 @@ bool ClientInit(const ClientSettings& s) {
 }
 
 void ClientShutdown() {
+    g_inputShm.store(nullptr, std::memory_order_release);
     if (g_shm) g_shm->quitRequest = 1;
+}
+
+void ClientAllowSwing(bool enabled) {
+    if (auto* shm = g_inputShm.load(std::memory_order_acquire)) shm->swingEnabled = enabled;
+}
+
+void ClientShowEquipment(uint32_t hands, uint32_t sword) {
+    if (auto* shm = g_inputShm.load(std::memory_order_acquire)) {
+        shm->handModel = hands;
+        shm->swordDrawn = sword;
+    }
+}
+
+bool ClientSwordRendered(uint32_t sword, float* start, float* end) {
+    const auto* shm = g_inputShm.load(std::memory_order_acquire);
+    if (!shm || !sword) return false;
+    const uint32_t seq = shm->swordRenderSeq;
+    if (seq & 1) return false;
+    MemoryBarrier();
+    const uint32_t tick = shm->swordRenderTick, rendered = shm->renderedSword;
+    const float a = shm->cuttingStart, b = shm->cuttingEnd;
+    MemoryBarrier();
+    if (seq != shm->swordRenderSeq || sword != rendered || !tick ||
+        uint32_t(GetTickCount64()) - tick >= 150 || !(a >= 0.f && b > a && b < 2.f))
+        return false;
+    if (start) *start = a;
+    if (end) *end = b;
+    return true;
+}
+
+bool ClientReadGamepad(IpcGamepad& pad, IpcSwing* swing, IpcGripPose* grip, bool* armed) {
+    const auto* shm = g_inputShm.load(std::memory_order_acquire);
+    if (!shm || shm->hostState != HOST_FOCUSED) return false;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        uint32_t seq = shm->padSeq;
+        if (seq & 1) { YieldProcessor(); continue; }
+        MemoryBarrier();
+        const IpcGamepad sample = shm->pad;
+        const IpcSwing gesture = shm->swing;
+        IpcGripPose gripSample{};
+        if (grip) gripSample = shm->rightGrip;
+        const bool isArmed = shm->gripArmed != 0;
+        const uint32_t active = shm->padActive;
+        const uint32_t tick = shm->padTick;
+        MemoryBarrier();
+        if (shm->padSeq != seq) continue;
+        if (!active || uint32_t(GetTickCount64()) - tick > 250) return false;
+        pad = sample;
+        if (swing) *swing = gesture;
+        if (grip) *grip = gripSample;
+        if (armed) *armed = isArmed;
+        return true;
+    }
+    return false;
 }
 
 bool ClientHostConnected() {

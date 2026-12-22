@@ -47,6 +47,7 @@
 #include "w2vr.h"
 #include "w2cammath.h"
 #include "w2fp.h"
+#include "w2blade.h"
 #include "w2scan.h"
 using namespace w2cam;
 
@@ -61,6 +62,7 @@ struct Shared { xrb::IpcPose pose[2]; xrb::IpcFov fov[2]; bool valid; } g_sh = {
 UINT g_bbW = 0, g_bbH = 0;
 float g_fovMargin = 1.0f; bool g_tagEyes = true;
 volatile bool g_fp = false; float g_fpDist = 3.0f, g_fpRight = -0.10f, g_fpUp = 0.10f, g_fpNear = 0.18f;
+volatile LONG g_fpHeadAnchor = 0;
 // 1.1.3: cutscene detection and the glide in / out (w2fp.h)
 static w2fp::State g_fpState; static bool g_fpCutOff = true; static float g_fpBlend = 0.35f; static LARGE_INTEGER g_fpT = {};
 static bool g_fpWasCine = false; static float g_fpLastW = -1.f;
@@ -310,13 +312,28 @@ extern "C" void __cdecl w2vr_BuildHook(uint8_t* cam, uintptr_t ret, uintptr_t ca
                 fov = { fminf(fv[0].left, fv[1].left), fmaxf(fv[0].right, fv[1].right),
                         fmaxf(fv[0].up, fv[1].up), fminf(fv[0].down, fv[1].down) };
             }
+            static float anchor[3]{};
+            static bool anchorValid = false, inCombat = false;
+            static unsigned sampledFrame = ~0u;
+            static const char* lastStatus = nullptr;
+            if (g_fpHeadAnchor && g_fp && sampledFrame != pc &&
+                (eye != 1 || !SameTickOn() || !g_stCamHold)) {
+                sampledFrame = pc;
+                const char* status;
+                anchorValid = W2ReadPlayerEyeAnchor(anchor, inCombat, status);
+                if (!lastStatus || strcmp(lastStatus, status)) {
+                    LOGI("camera: GOG head anchor %s%s", status, anchorValid ? "" : " (using orbit pivot)");
+                    lastStatus = status;
+                }
+            }
+
             {   // 1.1.3: first person weight (once per game frame: the second same-tick eye reuses it)
                 static unsigned lastPc = ~0u;
                 if (pc != lastPc) {
                     lastPc = pc;
                     LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
                     float dt = g_fpT.QuadPart ? (float)((t.QuadPart - g_fpT.QuadPart) / (double)f.QuadPart) : 0.f; g_fpT = t;
-                    g_fpState.Update(base.fov, W2GameMenuOpen(), g_fp, g_fpCutOff, g_fpBlend, dt);
+                    g_fpState.Update(base.fov, W2GameMenuOpen(), g_fp, g_fpCutOff, g_fpBlend, dt, g_fpHeadAnchor && inCombat);
                     if (g_fpState.cinematic != g_fpWasCine) {
                         g_fpWasCine = g_fpState.cinematic;
                         if (g_fp) LOGI("camera: first person %s (game camera field of view %.1f deg, gameplay %.1f deg)",
@@ -327,9 +344,24 @@ extern "C" void __cdecl w2vr_BuildHook(uint8_t* cam, uintptr_t ret, uintptr_t ca
             }
             ComposeOpts co = { g_vr.decoupledPitch, g_vr.positional, g_vr.worldScale, { g_vr.camOffset[0], g_vr.camOffset[1], g_vr.camOffset[2] },
                                g_fovMargin, g_bbW, g_bbH, g_tagEyes && !full, g_fpState.Weight() > 0.f, g_fpDist, g_fpRight, g_fpUp, g_fpNear, g_fpState.Weight() };
+            float eyeAnchor[3];
+            if (g_fpHeadAnchor && co.firstPerson && anchorValid) {
+                M3 heading;
+                Rz(base.eul[2], heading);
+                for (int i = 0; i < 3; ++i) eyeAnchor[i] = anchor[i] + heading[1][i] * 0.07f;
+                eyeAnchor[2] += 0.035f;
+                co.headAnchor = eyeAnchor;
+            }
             const xrb::IpcPose& a0 = shPose[0]; const xrb::IpcPose& a1 = shPose[1];
             float centre[3] = { (a0.px + a1.px) * 0.5f, (a0.py + a1.py) * 0.5f, (a0.pz + a1.pz) * 0.5f };
             bool okc = ComposeEye(base, pose, fov, eye < 2 ? &fv[eye ^ 1] : nullptr, eye, centre, co, out);
+            if (okc && co.headAnchor && co.fpWeight > 0.95f &&
+                (eye != 1 || !SameTickOn() || !g_stCamHold)) {
+                M3 basis;
+                if (co.decoupledPitch) Rz(base.eul[2], basis);
+                else EulerToM(base.eul, basis);
+                W2SampleTrackedBlade(out.pos, basis, pose, co.worldScale);
+            }
             if (okc && full) {   // both eye cameras for this tick, keyed by the frame camera's inputs
                 const bool dupFs = g_fsNext && !memcmp(&g_fs[(g_fsNext - 1) % 8].centre, &out, sizeof(Fields));   // the same tick's camera again
                 FsEntry& fe = dupFs ? g_fs[(g_fsNext - 1) % 8] : g_fs[g_fsNext++ % 8];
@@ -593,6 +625,7 @@ void W2CamSetFirstPerson(bool on, float dist, float right, float up, float nearZ
     g_fpDist = dist; g_fpRight = right; g_fpUp = up; g_fpNear = nearZ; g_fp = on;
 }
 bool W2CamFirstPerson() { return g_fp && g_fpState.Weight() > 0.5f; }
+void W2CamSetHeadAnchor(bool enabled) { InterlockedExchange(&g_fpHeadAnchor, enabled); }
 void W2CamSetFirstPersonExtra(bool cutsceneOff, float blend) { g_fpCutOff = cutsceneOff; g_fpBlend = blend < 0 ? 0 : blend > 3 ? 3 : blend; }
 bool W2CamGameProj(GameProj* p) {
     for (int e : { g_latest, 0, 1, 2 }) if (e >= 0 && g_eb[e].valid && g_eb[e].gameProj.valid()) { *p = g_eb[e].gameProj; return true; }
